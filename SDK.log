@@ -1,0 +1,5 @@
+18:02:41 INFO  : Registering command handlers for SDK TCF services
+18:02:42 INFO  : Launching XSCT server: xsct.bat -interactive C:\MBZ_WorkSpace_Local\temp_xsdb_launch_script.tcl
+18:02:44 INFO  : XSCT server has started successfully.
+18:02:44 INFO  : Successfully done setting XSCT server connection channel  
+18:02:45 INFO  : Successfully done setting SDK workspace  

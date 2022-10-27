@@ -1,0 +1,13 @@
+18:05:30 **** Build of configuration Debug for project tt1 ****
+make all 
+'Building file: ../src/Your_Bus.c'
+'Invoking: MicroBlaze gcc compiler'
+mb-gcc -D_DEBUG -Wall -O0 -g3 -I"C:\MBZ_WorkSpace_Local\tt1\src" -I"C:\MBZ_WorkSpace_Local\mbz_src" -c -fmessage-length=0 -MT"src/Your_Bus.o" -I"C:\GitHub_ICSupport_WorkSpace\MBZ\MBZ_Workspace\mbz_bsp_def\microblaze_mcs_0_microblaze_I\include" -mno-xl-reorder -mlittle-endian -mcpu=v10.0 -mxl-soft-mul -Wl,--no-relax -ffunction-sections -fdata-sections -MMD -MP -MF"src/Your_Bus.d" -MT"src/Your_Bus.o" -o "src/Your_Bus.o" "../src/Your_Bus.c"
+../src/Your_Bus.c:2:10: fatal error: dbg.h: No such file or directory
+ #include "dbg.h"
+          ^~~~~~~
+compilation terminated.
+make: *** [src/subdir.mk:32: src/Your_Bus.o] Error 1
+
+18:05:31 Build Finished (took 367ms)
+

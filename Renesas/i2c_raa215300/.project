@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<projectDescription>
+	<name>i2c_raa215300</name>
+	<comment>Created by SDK v2019.1. MBZ_bsp_def - microblaze_mcs_0_microblaze_I</comment>
+	<projects>
+		<project>mbz_bsp_def</project>
+	</projects>
+	<buildSpec>
+		<buildCommand>
+			<name>org.eclipse.cdt.managedbuilder.core.genmakebuilder</name>
+			<arguments>
+			</arguments>
+		</buildCommand>
+		<buildCommand>
+			<name>org.eclipse.cdt.managedbuilder.core.ScannerConfigBuilder</name>
+			<triggers>full,incremental,</triggers>
+			<arguments>
+			</arguments>
+		</buildCommand>
+	</buildSpec>
+	<natures>
+		<nature>org.eclipse.cdt.core.cnature</nature>
+		<nature>org.eclipse.cdt.managedbuilder.core.managedBuildNature</nature>
+		<nature>org.eclipse.cdt.managedbuilder.core.ScannerConfigNature</nature>
+	</natures>
+	<linkedResources>
+		<link>
+			<name>mbz_buslayer</name>
+			<type>2</type>
+			<locationURI>WORKSPACE_LOC/mbz_buslayer</locationURI>
+		</link>
+		<link>
+			<name>mbz_src</name>
+			<type>2</type>
+			<locationURI>WORKSPACE_LOC/mbz_src</locationURI>
+		</link>
+	</linkedResources>
+</projectDescription>
