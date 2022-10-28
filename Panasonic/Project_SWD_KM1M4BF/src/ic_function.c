@@ -138,6 +138,7 @@ u32 Read_Tranfer_FIFO(u32 cmd)
 void Read_To_FIFO(u32 address, u32 cnt)
 {
 	Write_Tranfer(APW_TAR, address);
+
 //	Read_Tranfer(DPR_IDCODE);			// Read DP
 	Read_Tranfer(APR_DWR);			// Discard first data
 	for (int i = 1; i < (cnt/4); i++)
@@ -545,8 +546,6 @@ static int PROCESS_DECLARE(command_program)
 //	Delayms(500);
 //	VddOn();
 //	Delayms(500);
-
-//	Run_CPU();
 
 	return FUNC_PASS;
 }
