@@ -60,6 +60,7 @@ unsigned int MySWD_ACK(void)
 	MyTrn_Bit();
 
 	REG_BUSLAYER_BSW0 = BSW0_RD;
+	Delayus(10);
 	REG_BUSLAYER_BSW1 = 3;		//ACK
 	REG_BUSLAYER_RUN;
 	do

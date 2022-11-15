@@ -143,9 +143,17 @@ static int PROCESS_DECLARE(command_initchip)
 
 u32 Read_USERCODE(void)
 {
+	u32 UserCode;
+
 	JTAG_GoTLReset();
+	XC2C_Command(ISC_ENABLE);
+
 	XC2C_Command(USERCODE);
-	return XC2C_ReadDR(MSB, 32, 1);
+	UserCode = XC2C_ReadDR(MSB, 32, 1);
+
+	XC2C_Command(ISC_DISABLE);
+
+	return UserCode;
 }
 
 void Erase_Op()
@@ -154,14 +162,7 @@ void Erase_Op()
 	XC2C_Command(ISC_ENABLE);
 	XC2C_Command(ISC_ERASE);
 	Delayms(100);
-	XC2C_Command(ISC_DISCHARGE);
-	Delayus(20);
-	XC2C_Command(ISC_INIT);
-	Delayus(800);
 	XC2C_Command(ISC_DISABLE);
-	XC2C_Command(BYPASS);
-	Delayus(800);
-
 }
 
 void BlankCheck_Op()
@@ -170,10 +171,12 @@ void BlankCheck_Op()
 	u32 i, addr, count, EndBit;
 	u32 BitLen = 274;
 	u32 BitOffset;
+	u32 BlockNum = 96;
 
 	JTAG_GoTLReset();
 	XC2C_Command(BYPASS);
 	XC2C_Command(ISC_ENABLE);
+	JTAG_ToRTI();
 	Delayus(800);
 
 	XC2C_Command(ISC_READ);
@@ -182,7 +185,7 @@ void BlankCheck_Op()
 	MyJTAG_ShiftDR(MSB, 1, 7, addr);
 	JTAG_ToRTI();
 
-	for (addr=1; addr<(96+1); )
+	for (addr=1; addr<(BlockNum+1); )
 	{
 		Delayus(20);
 		count = (BitLen+15)/16;
@@ -203,11 +206,12 @@ void BlankCheck_Op()
 	XC2C_Command(ISC_DISCHARGE);
 	Delayus(20);
 	XC2C_Command(ISC_INIT);
+	JTAG_ToRTI();
 	Delayus(800);
 	XC2C_Command(ISC_DISABLE);
 	XC2C_Command(BYPASS);
 	Delayus(800);
-
+	JTAG_GoTLReset();
 }
 
 void Read_Op()
@@ -241,6 +245,7 @@ void Read_Op()
 		}
 	}
 	XC2C_Command(ISC_DISCHARGE);
+	XC2C_Command(ISC_INIT);
 	Delayus(20);
 	XC2C_Command(ISC_INIT);
 	Delayus(800);
@@ -250,35 +255,38 @@ void Read_Op()
 
 }
 
-void Program_Op()
+void ProgramOTF_Op()
 {
 	uDWORD uIDCode;
 	u32 i, addr, count, EndBit;
-	u32 BitLen = 274;
+	u32 BlockSize = 274;
 	u32 BitOffset;
+	u32 BlockNum = 96;
 
 	JTAG_GoTLReset();
 	XC2C_Command(ISC_ENABLE_OTF);
 	Delayus(800);
 	XC2C_Command(ISC_PROGRAM);
 
-	for (addr=0; addr<96; addr++)
+	for (addr=0; addr<BlockNum+1; addr)
 	{
-		count = (BitLen+15)/16;
+		count = (BlockSize+15)/16;
 		BitOffset = 16;
 		for (i=0, EndBit=0; i<count; i++)
 		{
 			if (i==(count-1))
 			{
-				BitOffset = BitLen%16;
-				EndBit = LASTBIT;
+				BitOffset = BlockSize%16;
+			//	EndBit = LASTBIT;
 			}
 			Wait_DFifo();
 			MyJTAG_ShiftDR(MSB, EndBit, BitOffset, SwapByte(REG_DFIFO_DATA));
 		}
-		MyJTAG_ShiftDR(MSB, 1, 7, addr);
-		Delayus(20);
+		MyJTAG_ShiftDR(MSB, LASTBIT, 7, addr++);
+		JTAG_ToRTI();
+		Delayms(10);
 	}
+
 	XC2C_Command(ISC_DISCHARGE);
 	Delayus(20);
 	XC2C_Command(ISC_INIT);

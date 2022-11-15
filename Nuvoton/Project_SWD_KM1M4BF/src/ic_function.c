@@ -19,7 +19,7 @@ char g_msg[MAX_ERR_MSG_NUM];
 
 void SWD_LineReset()
 {
-	MyBusLayer_Output(60, 0xFFFFFFFF);
+	BusLayer_Output(60, 0xFFFFFFFF);
 	Delayus(100);
 }
 
@@ -28,18 +28,18 @@ u32 Read_Tranfer(u32 cmd)
 {
 	unsigned int i, ACK, R_Data;
 
-	for (i = 0; i < 100; i++)
+	for (i = 0; i < 10; i++)
 	{
-		MySWD_CMD(cmd);
-		ACK = MySWD_ACK();
+		SWD_CMD(cmd);
+		ACK = SWD_ACK();
 		if (ACK == 0x01)	//ACK OK
 			break;
 	}
-	if(i == 100)
+	if(i >= 10)
 		return FUNC_FAIL;
 
-	R_Data = MySWD_RData();
-//	MySWD_Dummy(8);
+	R_Data = SWD_RData();
+	SWD_Dummy(8);
  	return R_Data;
 }
 
@@ -48,19 +48,19 @@ u32 Write_Tranfer(u32 cmd, u32 data)
 {
 	unsigned int i, ACK;
 
-	for (i = 0; i < 100; i++)
+	for (i = 0; i < 10; i++)
 	{
-		MySWD_CMD(cmd);
-		ACK = MySWD_ACK();
+		SWD_CMD(cmd);
+		ACK = SWD_ACK();
 		if (ACK == 0x01)	//ACK OK
 			break;
 	}
 
-	if(i == 100)
+	if(i >= 10)
 		return FUNC_FAIL;
 
-	MySWD_WData(data);
-	MySWD_Dummy(8);
+	SWD_WData(data);
+	SWD_Dummy(8);
 
 	return FUNC_PASS;
 }
@@ -68,9 +68,10 @@ u32 Write_Tranfer(u32 cmd, u32 data)
 // Write AP
 u32 Write_Reg(u32 address, u32 Data)
 {
+//	if (Write_Tranfer(APW_TAR, address)==FUNC_FAIL) return FUNC_FAIL;
+//	if (Write_Tranfer(APW_DWR, Data)==FUNC_FAIL) return FUNC_FAIL;
 	Write_Tranfer(APW_TAR, address);
 	Write_Tranfer(APW_DWR, Data);
-	Delayus(20);
 }
 
 // Read AP
@@ -80,7 +81,6 @@ u32 Read_Reg(u32 address)
 //	Read_Tranfer(DPR_IDCODE);
 	Read_Tranfer(APR_DWR);
 	return Read_Tranfer(DPR_RDBUFF);
-	Delayus(20);
 }
 
 u32 InitSequence(void)
@@ -90,13 +90,13 @@ u32 InitSequence(void)
 	for(i = 0; i < 20; i++)
 	{
 		SWD_IO_control();
-		Delayms(100);
+		Delayms(10);
 
 		SET_PORT(SWD_SINGLE_RST);
-		Delayms(10);						//reset TEST logic
+		Delayus(200);						//reset TEST logic
 
 		CLEAR_PORT(SWD_SINGLE_RST);
-		Delayms(10);
+		Delayus(200);
 
 		SET_PORT(SWD_SINGLE_RST);
 		Delayus(200);
@@ -108,7 +108,7 @@ u32 InitSequence(void)
 		Delayus(200);
 
 		SWD_IO_control();
-		MyJTAGToSWD();
+		JTAGToSWD();
 
 //		g_Init_Data = Read_Tranfer(DPR_IDCODE);
 //		if((g_Init_Data & 0xffff) == SWDID_TAIL)
@@ -129,7 +129,7 @@ u32 Read_Tranfer_FIFO(u32 cmd)
 		if (ACK == 0x01)	//ACK OK
 			break;
 	}
-	if(i == 10)
+	if(i >= 10)
 		return FUNC_FAIL;
 
 	R_Data = SWD_RData_FIFO();
@@ -208,7 +208,7 @@ void SpecialKeepRunFunction(unsigned char* flag)
 	if(*flag)
 	{
 		Read_Tranfer(DPR_IDCODE);
-		MyTrn_Bit();
+		Trn_Bit();
 //		TraceString("\r\nKeepRun");
 		Delayms(1);
 	}
@@ -281,18 +281,18 @@ static int PROCESS_DECLARE(command_initchip)
 	PSW_PARA para = (const PSW_PARA)&sram[0];
 	unsigned int Length = para->uiLength;
 
+	//get ic info from Dfifo
+	if(DL_IC_Info(Length)) return FUNC_FAIL;
+	ClearFifo();
+
 	PowerSetting(VPP_HV_ON);
-	Delayms(10);
+//	Delayms(100);
 
 	SWD_IO_control();
 
 	// 3.3V: No Shift, 0x00010004 (5MHz) OK
 	// 5V: With Level Shift, at least 0x00010008.
- 	SET_BAUDRATE(BR_2MHZ);  //BR_1MHZ);
-
-	//get ic info from Dfifo
-	if(DL_IC_Info(Length)) return FUNC_FAIL;
-	ClearFifo();
+ 	SET_BAUDRATE(BR_1MHZ); //BR_115200HZ);  //BR_1MHZ);
 
 	if(InitSequence() == 1)
 		return FUNC_FAIL;
@@ -316,23 +316,26 @@ static int PROCESS_DECLARE(command_readid)
 
 	u32SwdId.All = Read_Tranfer(DPR_IDCODE);
 
-	value1= Read_Reg(0xE000EF90);		// Debug
+	value1= Read_Reg(0x40000000);		// Debug
+//	Write_Reg(0x40000004, 0xA53C0000);
 	Delayms(100);
-	value2= Read_Reg(0xE000EF94);		// Debug
+	value2= Read_Reg(0x40000004);		// Debug
 //	Write_Reg(0x40004008, 0xA5);
 //	Write_Reg(0x40004000, 0xC3A50000);
-	value3= Read_Reg(0xE000EF60);		// Debug
+	value3= Read_Reg(0x40000008);		// Debug
 
-	value4= Read_Reg(0xE000EFA8);		// Debug
+	value4= Read_Reg(0x4000000C);		// Debug
+	u32 value5= Read_Reg(0x40000010);		// Debug
+	u32 value6= Read_Reg(0x40000014);		// Debug
+	u32 value7= Read_Reg(0x40000018);		// Debug
+	u32 value8= Read_Reg(0x4000001C);		// Debug
+	u32 value9= Read_Reg(0x40000020);		// Debug
+	u32 valueA= Read_Reg(0x40000024);		// Debug
+	u32 valueB= Read_Reg(0x40000028);		// Debug
+	u32 valueC= Read_Reg(0x4000002C);		// Debug
 
-//	Read_Tranfer(DPW_ABORT);
-//	u32 value2= Read_Reg(FIPEADR);		// Debug
-//	u32 value3= Read_Reg(0x4001C028);		// Debug
-//	u32 value4= Read_Reg(0x4001C02C);		// Debug
-//	u32 value5= Read_Reg(0x0087EFE0);		// Debug
-//	u32 value6= Read_Reg(0x0087EFE4);		// Debug
-//	u32 value7= Read_Reg(0x0087EFE8);		// Debug
-//	u32 value8= Read_Reg(0x0087EFEc);		// Debug
+	u32 valueD= Read_Reg(0x40000040);		// Debug
+
 
 
 
@@ -378,7 +381,10 @@ static int PROCESS_DECLARE(command_erase)
 
 	// Erase/ Program Enable
 	Write_Reg(FIFEWEN, 0x294B);
-//	u32 v1 = Read_Reg(FISPROSTR);
+	Write_Reg(FIFEWEN, 0x294B);
+	u32 v1 = Read_Reg(FIFEWEN);
+
+	Delayms(1);
 
 	while (RestLen)
 	{
@@ -387,13 +393,17 @@ static int PROCESS_DECLARE(command_erase)
 
 		// SW protection: Start Address
 		Write_Reg(FISPROSTR, AddrIndex);
+		Delayus(30);
+
 //		u32 v2 = Read_Reg(FISPROSTR);
 		// SW protection: End Address
 		Write_Reg(FISPROEND, AddrIndex+DoingLen);
+		Delayus(30);
 //		u32 v3 = Read_Reg(FISPROSTR);
 
 		// Block Start Address
 		Write_Reg(FIPEADR, AddrIndex);
+		Delayus(30);
 //		u32 v4 = Read_Reg(FISPROSTR);
 
 		// Erase mode + Run
@@ -402,8 +412,8 @@ static int PROCESS_DECLARE(command_erase)
 
 		for (t=0; t<timeout; t++)
 		{
+			Delayus(30);
 			if (!(Read_Reg(FIFMON) & WBUSY_MASK)) break;
-//			Delayms(1);
 		}
 		if (t >= timeout)
 			return FUNC_FAIL;
@@ -452,16 +462,16 @@ static int PROCESS_DECLARE(command_read)
 		RestLen -= DoingLen;
 		AddrIndex += DoingLen;
 
-		if (cmd == VCMD_BLANK_CHECK)
+		if(cmd == VCMD_BLANK_CHECK)
 		{
-			if (Res = REG_CMP_RESULT & 0x4000)
+			if ((Res = REG_CMP_RESULT) & 0x4000)
 				return FUNC_FAIL;
 		}
 		if(cmd == VCMD_VERIFY)
 		{
 			if(Res = REG_CMP_RESULT)
 			{
-				ReleaseDfifo(RestLen);
+//				ReleaseDfifo(RestLen);
 				return FUNC_FAIL;
 			}
 		}
@@ -525,17 +535,17 @@ static int PROCESS_DECLARE(command_program)
 			u32Data.Words.Word0 = REG_DFIFO_DATA;
 			Wait_DFifo();
 			u32Data.Words.Word1 = REG_DFIFO_DATA;
-			if (Write_Reg(FIWDATA0, u32Data.All)==FUNC_FAIL)
-				return FUNC_FAIL;
-
+//			if (Write_Reg(FIWDATA0, u32Data.All)==FUNC_FAIL)
+//				return FUNC_FAIL;
+			Write_Reg(FIWDATA0, u32Data.All);
 			// Upper 4-bytes data
 			Wait_DFifo();
 			u32Data.Words.Word0 = REG_DFIFO_DATA;
 			Wait_DFifo();
 			u32Data.Words.Word1 = REG_DFIFO_DATA;
-			if (Write_Reg(FIWDATA1, u32Data.All)==FUNC_FAIL)
-				return FUNC_FAIL;
-
+//			if (Write_Reg(FIWDATA1, u32Data.All)==FUNC_FAIL)
+//				return FUNC_FAIL;
+			Write_Reg(FIWDATA1, u32Data.All);
 			// Program mode + Run
 			Write_Reg(FIFWCNT, 0x1);
 			Delayus(10);
