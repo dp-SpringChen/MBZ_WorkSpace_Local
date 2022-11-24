@@ -40,7 +40,7 @@ void EngineeringTest(void)
 
 void SpecialKeepRunFunction(unsigned char* flag)
 {
-	if(*flag)
+	if(g_EnKeepRun)
 	{
 		ReadIR_Data (IDCODE);
 		TraceString("\r\nKeepRun");
