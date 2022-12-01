@@ -109,7 +109,8 @@ enum eCLK_SPEED
 //	BR_100000HZ		= 0x000100F9,	// tick = 2.5us (2.5us*4=10u) for 400KHz
 	BR_400KHZ		= 0x0001003D,	// tick = 620ns (625ns*4=2.48u) for 400KHz
 	BR_1MHZ			= 0x00010018,	// tick = 250ns (250*4=1us) for 1MHz
-	BR_2MHZ			= 0x0001000C,	// tick = 125ns (125*4=1us) for 2MHz
+	BR_1M5Z 		= 0x00010010, 	// tick = 170ns (170*4=680ns) for 1.47Mhz
+	BR_2MHZ			= 0x0001000C,	// tick = 130ns (130*4=520ns) for 1.92MHz
 	BR_2M5HZ		= 0x00010009,   // tick = 100ns (400ns) for 5MHz
 	BR_2M8HZ		= 0x00010008,   // tick = 90ns (360ns) for 5MHz
 	BR_5MHZ		  	= 0x00010004,   // tick = 50ns (200ns) for 5MHz

@@ -109,6 +109,7 @@ enum DAP_COMMAND
 
 
 u32 g_Init_Data;
+u32 g_ReadFail;
 
 // #define SWD_SINGLE_NDMOD	5		//IO6, Direct to GND, no need control
 
@@ -134,6 +135,8 @@ typedef struct _st_icinfo{
 
 unsigned int g_databuf[10];
 
+
+void SWD_LineReset(void);
 u32 Write_Tranfer(u32 cmd, u32 data);
 u32 Read_Tranfer(u32 cmd);
 u32 Write_Reg(u32 address, u32 Data);
@@ -144,4 +147,12 @@ void Read_To_FIFO(u32 address, u32 cnt);
 void ResetSwdStatus(void);
 void ProcessBar(u32 AddrIndex);
 
+void EngineeringTest(void);
+void SpecialKeepRunFunction(unsigned char* flag);
+int DL_IC_Info(unsigned int Length);
+void GPIO_Initialize(void);
+void GPIO_Release(void);
+void DisplayICInfo(void);
+
 #endif
+

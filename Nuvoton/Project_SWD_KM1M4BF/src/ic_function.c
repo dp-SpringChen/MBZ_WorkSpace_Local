@@ -10,14 +10,14 @@
 #define ENG_DEBUG
 #define MAX_ERR_MSG_NUM 64
 
-extern const IC_INFO mbz_ic_info;
+IC_INFO mbz_ic_info;
 
 char g_msg[MAX_ERR_MSG_NUM];
 
 #define MIN(a,b)    (((a) < (b)) ? (a) : (b))
 #define MBZ_BUS_VER 0x100  // please get from your bus
 
-void SWD_LineReset()
+void SWD_LineReset(void)
 {
 	BusLayer_Output(60, 0xFFFFFFFF);
 	Delayus(100);
@@ -27,16 +27,18 @@ void SWD_LineReset()
 u32 Read_Tranfer(u32 cmd)
 {
 	unsigned int i, ACK, R_Data;
+	u32 timeout = 30;
 
-	for (i = 0; i < 10; i++)
+	for (i = 0; i < timeout; i++)
 	{
 		SWD_CMD(cmd);
 		ACK = SWD_ACK();
 		if (ACK == 0x01)	//ACK OK
 			break;
 	}
-	if(i >= 10)
-		return FUNC_FAIL;
+	if(i >= timeout)
+		g_ReadFail = 1;
+// 		return FUNC_FAIL;
 
 	R_Data = SWD_RData();
 	SWD_Dummy(8);
@@ -47,8 +49,9 @@ u32 Read_Tranfer(u32 cmd)
 u32 Write_Tranfer(u32 cmd, u32 data)
 {
 	unsigned int i, ACK;
+	u32 timeout = 30;
 
-	for (i = 0; i < 10; i++)
+	for (i = 0; i < timeout; i++)
 	{
 		SWD_CMD(cmd);
 		ACK = SWD_ACK();
@@ -56,7 +59,7 @@ u32 Write_Tranfer(u32 cmd, u32 data)
 			break;
 	}
 
-	if(i >= 10)
+	if(i >= timeout)
 		return FUNC_FAIL;
 
 	SWD_WData(data);
@@ -68,10 +71,9 @@ u32 Write_Tranfer(u32 cmd, u32 data)
 // Write AP
 u32 Write_Reg(u32 address, u32 Data)
 {
-//	if (Write_Tranfer(APW_TAR, address)==FUNC_FAIL) return FUNC_FAIL;
-//	if (Write_Tranfer(APW_DWR, Data)==FUNC_FAIL) return FUNC_FAIL;
-	Write_Tranfer(APW_TAR, address);
-	Write_Tranfer(APW_DWR, Data);
+	if (Write_Tranfer(APW_TAR, address)==FUNC_FAIL) return FUNC_FAIL;
+	if (Write_Tranfer(APW_DWR, Data)==FUNC_FAIL) return FUNC_FAIL;
+	return FUNC_PASS;
 }
 
 // Read AP
@@ -85,7 +87,7 @@ u32 Read_Reg(u32 address)
 
 u32 InitSequence(void)
 {
-	unsigned int Init_Data, i;
+	u32 i;
 
 	for(i = 0; i < 20; i++)
 	{
@@ -122,15 +124,18 @@ u32 InitSequence(void)
 u32 Read_Tranfer_FIFO(u32 cmd)
 {
 	unsigned int i, ACK, R_Data;
-	for (i = 0; i < 10; i++)
+	u32 timeout = 30;
+
+	for (i = 0; i < timeout; i++)
 	{
 		SWD_CMD(cmd);
 		ACK = SWD_ACK();
 		if (ACK == 0x01)	//ACK OK
 			break;
 	}
-	if(i >= 10)
-		return FUNC_FAIL;
+	if(i >= timeout)
+		g_ReadFail = 1;
+//		return FUNC_FAIL;
 
 	R_Data = SWD_RData_FIFO();
 	return R_Data;
@@ -162,6 +167,7 @@ void ResetSwdStatus(void)
 		Delayus(10);
 		//Read DP-ID =
 		Read_Tranfer(DPR_IDCODE);
+
 }
 
 void Halt_CPU(void)
@@ -181,6 +187,7 @@ void ProcessBar(u32 AddrIndex)
 	WriteSram(VOFS_LAST_SUCCESS_H, AddrIndex>>16);
 }
 
+#ifdef  A
 void ErrMessage(char *c)
 {
 	int i=0;
@@ -194,6 +201,7 @@ void ErrMessage(char *c)
 	}
 	memcpy(g_msg, c, i);
 }
+#endif
 
 void EngineeringTest(void)
 {
@@ -205,12 +213,11 @@ void EngineeringTest(void)
 
 void SpecialKeepRunFunction(unsigned char* flag)
 {
-	if(*flag)
+	if(g_EnKeepRun)
 	{
 		Read_Tranfer(DPR_IDCODE);
 		Trn_Bit();
-//		TraceString("\r\nKeepRun");
-		Delayms(1);
+		TraceString("\r\nKeepRun");
 	}
 }
 
@@ -243,7 +250,7 @@ void GPIO_Release(void)
 	REG_GPIO_IN_OUT_CONFIG = 0; // all input
 }
 
-void DisplayICInfo()
+void DisplayICInfo(void)
 {
 	TraceHex32(mbz_ic_info.uiPageSizeInByte);
 	TraceHex32(mbz_ic_info.uiInit_parameter);
@@ -268,10 +275,9 @@ static int PROCESS_DECLARE(command_vec_reset)
 static int PROCESS_DECLARE(command_bus_reset)
 {
 	TraceString("\r\nBusRst");
-//	PowerSetting(VPP_HV_ON);
-//	Delayms(200);
+
 	GPIO_Initialize();
-	//g_EnKeepRun=1;
+
 	return FUNC_PASS;
 }
 
@@ -292,7 +298,7 @@ static int PROCESS_DECLARE(command_initchip)
 
 	// 3.3V: No Shift, 0x00010004 (5MHz) OK
 	// 5V: With Level Shift, at least 0x00010008.
- 	SET_BAUDRATE(BR_1MHZ); //BR_115200HZ);  //BR_1MHZ);
+// 	SET_BAUDRATE(BR_1MHZ); // TXS0102 Level shift Open Drain max. 2MHz
 
 	if(InitSequence() == 1)
 		return FUNC_FAIL;
@@ -312,32 +318,9 @@ static int PROCESS_DECLARE(command_initchip)
 static int PROCESS_DECLARE(command_readid)
 {
 	uDWORD u32SwdId;
-	u32 value1, value2, value3, value4;
+//	u32 value1, value2, value3, value4;
 
 	u32SwdId.All = Read_Tranfer(DPR_IDCODE);
-
-	value1= Read_Reg(0x40000000);		// Debug
-//	Write_Reg(0x40000004, 0xA53C0000);
-	Delayms(100);
-	value2= Read_Reg(0x40000004);		// Debug
-//	Write_Reg(0x40004008, 0xA5);
-//	Write_Reg(0x40004000, 0xC3A50000);
-	value3= Read_Reg(0x40000008);		// Debug
-
-	value4= Read_Reg(0x4000000C);		// Debug
-	u32 value5= Read_Reg(0x40000010);		// Debug
-	u32 value6= Read_Reg(0x40000014);		// Debug
-	u32 value7= Read_Reg(0x40000018);		// Debug
-	u32 value8= Read_Reg(0x4000001C);		// Debug
-	u32 value9= Read_Reg(0x40000020);		// Debug
-	u32 valueA= Read_Reg(0x40000024);		// Debug
-	u32 valueB= Read_Reg(0x40000028);		// Debug
-	u32 valueC= Read_Reg(0x4000002C);		// Debug
-
-	u32 valueD= Read_Reg(0x40000040);		// Debug
-
-
-
 
 	WriteSram(VOFS_ID, u32SwdId.Words.Word0);
 	WriteSram(VOFS_ID+1, u32SwdId.Words.Word1);
@@ -345,26 +328,11 @@ static int PROCESS_DECLARE(command_readid)
 	return FUNC_PASS;
 }
 
-static int PROCESS_DECLARE(command_blankcheck)
-{
-//	TraceString("\r\nB");
-
-//	Delayms(mbz_ic_info.uiEraseParameter);
-//	TraceString("\r\nB Finish");
-	return FUNC_PASS;
-}
-
-static int PROCESS_DECLARE(command_verify)
-{
-//	TraceString("\r\nV");
-
-//	TraceString("\r\nCRC=");TraceHex32(crc16);
-//	TraceString("\r\nV Finish");
-	return FUNC_PASS;
-}
 
 static int PROCESS_DECLARE(command_erase)
 {
+
+//	return FUNC_FAIL;
 //	TraceString("\r\nE");
 //	Delayms(mbz_ic_info.uiEraseParameter);
 
@@ -381,32 +349,25 @@ static int PROCESS_DECLARE(command_erase)
 
 	// Erase/ Program Enable
 	Write_Reg(FIFEWEN, 0x294B);
-	Write_Reg(FIFEWEN, 0x294B);
-	u32 v1 = Read_Reg(FIFEWEN);
-
-	Delayms(1);
 
 	while (RestLen)
 	{
-
 		DoingLen = MIN (RestLen, DoingLen);
 
 		// SW protection: Start Address
 		Write_Reg(FISPROSTR, AddrIndex);
-		Delayus(30);
-
 //		u32 v2 = Read_Reg(FISPROSTR);
+
 		// SW protection: End Address
 		Write_Reg(FISPROEND, AddrIndex+DoingLen);
-		Delayus(30);
 //		u32 v3 = Read_Reg(FISPROSTR);
 
 		// Block Start Address
 		Write_Reg(FIPEADR, AddrIndex);
-		Delayus(30);
 //		u32 v4 = Read_Reg(FISPROSTR);
 
 		// Erase mode + Run
+		Write_Reg(FIFWCNT, 0x2);
 		Write_Reg(FIFWCNT, 0x3);
 //		u32 v5 = Read_Reg(FISPROSTR);
 
@@ -431,6 +392,8 @@ static int PROCESS_DECLARE(command_erase)
 	return FUNC_PASS;
 }
 
+
+
 static int PROCESS_DECLARE(command_read)
 {
 //	TraceString("\r\nR");
@@ -438,7 +401,6 @@ static int PROCESS_DECLARE(command_read)
 	PSW_PARA para = (const PSW_PARA)&sram[0];
 	u32 RestLen, AddrIndex, DoingLen;
 	u32 cmd;
-	u32 i;
 	u32 crc16, Res=0;
 
 	cmd = ReadSram(VOFS_COMMAND);
@@ -449,15 +411,18 @@ static int PROCESS_DECLARE(command_read)
 	if(cmd == VCMD_VERIFY)			// Default: DFIFO HEMPTY. Is not suitable.
 		REG_CMP_CONTROL = 0x4422; 	// Enable Compare check 0xFF, Enable CRC, DFIFO EMPTY
 
+	g_ReadFail = 0;					// For Read_Reg() & Read_Trasfer(_FIFO)
 	while (RestLen)
 	{
+		Read_Reg(0x40004000);
 		Write_Reg(WDTCLR, 0xA5);	// Clear WDT counter
 		DoingLen = MIN (RestLen, DoingLen);
 
 		Read_To_FIFO(AddrIndex, DoingLen);
+		if (g_ReadFail) return FUNC_FAIL;
 
 		ProcessBar(AddrIndex);
-		Delayms(10);
+		Delayms(1);
 
 		RestLen -= DoingLen;
 		AddrIndex += DoingLen;
@@ -485,6 +450,25 @@ static int PROCESS_DECLARE(command_read)
 //	TraceString("\r\nR Finish");
 	return FUNC_PASS;
 }
+
+static int PROCESS_DECLARE(command_blankcheck)
+{
+//	TraceString("\r\nB");
+
+//	Delayms(mbz_ic_info.uiEraseParameter);
+//	TraceString("\r\nB Finish");
+	return FUNC_PASS;
+}
+
+static int PROCESS_DECLARE(command_verify)
+{
+//	TraceString("\r\nV");
+
+//	TraceString("\r\nCRC=");TraceHex32(crc16);
+//	TraceString("\r\nV Finish");
+	return FUNC_PASS;
+}
+
 
 static int PROCESS_DECLARE(command_program)
 {
@@ -591,7 +575,6 @@ static int PROCESS_DECLARE(command_unlock)
 	u32 g_KEYCODE_Addr[4] = {
 		KEYCODE0_ADDR, KEYCODE1_ADDR, KEYCODE2_ADDR, KEYCODE3_ADDR
 	};
-//	return FUNC_PASS;
 
 	ClearFifo();
 	// Set dFIFO

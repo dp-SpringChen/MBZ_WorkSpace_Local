@@ -96,3 +96,4 @@ enum ARM_CPU_Info{
 #define WBUSY_MASK 	(0x1)
 
 #endif /* SRC_LSI_H_ */
+
