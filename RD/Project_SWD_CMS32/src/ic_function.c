@@ -13,6 +13,10 @@ extern const IC_INFO mbz_ic_info;
 
 char g_msg[MAX_ERR_MSG_NUM];
 
+// diagnostic: SWD transfers that gave up after 10 retries, and their last ACK
+// ACK: 1 = OK, 2 = WAIT, 4 = FAULT, 7 = no response
+unsigned int g_swd_fail = 0, g_swd_last_ack = 0;
+
 const int option_byte[12]={	0xFF53FFAC, 0xFF00FFFF, 0xFFFFFFFF, 0xFFFFFFFF,
 							0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF,
 							0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF
@@ -389,6 +393,7 @@ static int PROCESS_DECLARE(command_program)
 		Write_Reg(FLPROT, 0xF1);
 		Delayms(1);
 		Wait_DFifo();
+		g_swd_fail = 0;
 		for(int i=0; i<Length; i+=4)
 		{
 			//step2 set FLOPMD1=0xAA
@@ -405,6 +410,16 @@ static int PROCESS_DECLARE(command_program)
 
 			if(CheckStatus(100) == 1)
 			{
+				// diagnostic only (failure path)
+				TraceString("\r\nP fail i = ");TraceHex32(i);
+				TraceString(" addr = ");TraceHex32(StartAddress - 4);
+				TraceString(" swdfail = ");TraceHex32(g_swd_fail);
+				TraceString(" ack = ");TraceHex32(g_swd_last_ack);
+				TraceString("\r\n  STAT = ");TraceHex32(Read_Tranfer(0x8D));
+				Write_Tranfer(0x81, 0x0000001F);	// DAPABORT + clear sticky
+				TraceString(" FLSTS = ");TraceHex32(Read_Reg(FLSTS));
+				TraceString(" FLPROT = ");TraceHex32(Read_Reg(FLPROT));
+				TraceString(" DHCSR = ");TraceHex32(Read_Reg(DHCSR));
 				ReleaseDfifo(Length-(i + 4));
 				return FUNC_FAIL;
 			}
@@ -531,8 +546,10 @@ unsigned int ResetSwdStatus(void)
 	//DP-STAT(R)		0x8D => 0xF4000000
 //	Read_Tranfer(0x8D);
 
-	//DP-ABORT(W)	0x81 => 0x0000001E
-	Write_Tranfer(0x81, 0x0000001E);
+	//DP-ABORT(W)	0x81 => 0x0000001F
+	//  bit0 DAPABORT: cancel a stuck AP transaction (AP WAIT forever)
+	//  bit1..4      : clear STKCMP/STKERR/WDERR/ORUNERR sticky flags
+	Write_Tranfer(0x81, 0x0000001F);
 
 	//Write DP-CTRL: CSYSPWRUPREQ | CDBGPWRUPREQ
 	Write_Tranfer(0xA9, 0x50000000);
@@ -577,7 +594,7 @@ unsigned int ResetSwdStatus(void)
 /* Re-arm DAP after a system reset: clear sticky errors, restore SELECT/CSW */
 static void ResetSwdStatusLite(void)
 {
-	Write_Tranfer(0x81, 0x0000001E);	// DP-ABORT: clear sticky flags
+	Write_Tranfer(0x81, 0x0000001F);	// DP-ABORT: DAPABORT + clear sticky flags
 	Write_Tranfer(0xB1, 0x00);			// DP-SELECT: AP0, bank0
 	Write_Tranfer(0xA3, 0x23000012);	// AP-CSW: 32-bit, auto-inc
 	Read_Tranfer(0xA5);
@@ -621,6 +638,14 @@ static unsigned int WaitHalted(unsigned int timeout)
  */
 #define HALT_MODE_FAST		1
 #define FAST_HALT_TRY		100
+#define HALT_DIAG			1	// 1: trace MEM/DP-STAT for NG device analysis
+
+/*
+ * DP-STAT (CTRL/STAT) bits for diagnosis
+ *   bit5 STICKYERR : AP access got FAULT  -> access refused (e.g. protection)
+ *   bit7 WDATAERR, bit4 STICKYCMP, bit1 STICKYORUN
+ *   no error bit but AP keeps failing      -> AP WAIT forever (bus stalled)
+ */
 
 /* full SWD re-sync: line reset + IDCODE + clear sticky + power-up + AP0/CSW */
 static unsigned int SwdReconnect(void)
@@ -628,7 +653,7 @@ static unsigned int SwdReconnect(void)
 	JTAGToSWD();
 	if (Read_Tranfer(0xA5) != SWDID)
 		return 0;
-	Write_Tranfer(0x81, 0x0000001E);	// DP-ABORT: clear sticky flags
+	Write_Tranfer(0x81, 0x0000001F);	// DP-ABORT: DAPABORT + clear sticky flags
 	Write_Tranfer(0xA9, 0x50000000);	// DP-CTRL : CSYSPWRUPREQ | CDBGPWRUPREQ
 	Write_Tranfer(0xB1, 0x00);			// DP-SELECT: AP0, bank0
 	Write_Tranfer(0xA3, 0x23000012);	// AP-CSW: 32-bit, auto-inc
@@ -639,13 +664,21 @@ unsigned int SWD_HaltCPU(void)
 {
 	unsigned int dfsr;
 #if HALT_MODE_FAST
-	unsigned int k, v1 = 0;
+	unsigned int k, v1 = 0, conn = 0;
 #endif
 
 	// 1+2 : arm halt & reset vector catch (still in reset)
 	Write_Reg(DHCSR, DHCSR_DBGKEY | DHCSR_C_DEBUGEN | DHCSR_C_HALT);
 	Write_Reg(DEMCR, DEMCR_VC_CORERESET);
 	Delayus(100);
+
+#if HALT_DIAG
+	// diagnostic: is memory readable while nRST is low?
+	// MEM[0] = initial SP (good device fw: 0x20000AE8), 0x00000001 = access failed
+	TraceString("\r\nRst MEM[0] = ");TraceHex32(Read_Reg(0x00000000));
+	TraceString(" STAT = ");TraceHex32(Read_Tranfer(0x8D));
+	Write_Tranfer(0x81, 0x0000001F);	// DAPABORT + clear sticky
+#endif
 
 #if HALT_MODE_FAST
 	// 3 : release nRST, then re-connect + halt as fast as possible
@@ -655,6 +688,7 @@ unsigned int SWD_HaltCPU(void)
 	{
 		if (!SwdReconnect())
 			continue;					// chip still booting, SWD not ready
+		conn++;
 		Write_Reg(DHCSR, DHCSR_DBGKEY | DHCSR_C_DEBUGEN | DHCSR_C_HALT);
 		Write_Reg(DEMCR, DEMCR_VC_CORERESET);
 		v1 = Read_Reg(DHCSR);
@@ -663,11 +697,15 @@ unsigned int SWD_HaltCPU(void)
 	}
 	TraceString("\r\nFastHalt k = ");TraceHex32(k);
 	TraceString(" DHCSR = ");TraceHex32(v1);
+	TraceString(" conn = ");TraceHex32(conn);
 
 	if (k == FAST_HALT_TRY)
 	{
 		// fast halt failed -> re-sync link and fall back to v1 flow
 		TraceString("\r\nFastHalt fail, fallback");
+#if HALT_DIAG
+		TraceString(" STAT = ");TraceHex32(Read_Tranfer(0x8D));
+#endif
 		SwdReconnect();
 #else
 	// 3 : release nRST
@@ -716,9 +754,17 @@ unsigned int Write_Tranfer(unsigned int cmd, unsigned int data)
 		ACK = SWD_ACK();
 		if (ACK == 0x01)	//ACK OK
 			break;
+		// WAIT/FAULT (or no response): SWD protocol requires a turnaround
+		// cycle before the host drives the next request, otherwise the retry
+		// is shifted by 1 bit and the target loses sync (protocol error).
+		Trn_Bit();
 	}
 	if(i == 10)
+	{
+		g_swd_fail++;
+		g_swd_last_ack = ACK;
 		return FUNC_FAIL;
+	}
 
 	SWD_WData(data);
 
@@ -735,9 +781,17 @@ unsigned int Read_Tranfer(unsigned int cmd)
 		ACK = SWD_ACK();
 		if (ACK == 0x01)	//ACK OK
 			break;
+		// WAIT/FAULT (or no response): SWD protocol requires a turnaround
+		// cycle before the host drives the next request, otherwise the retry
+		// is shifted by 1 bit and the target loses sync (protocol error).
+		Trn_Bit();
 	}
 	if(i == 10)
+	{
+		g_swd_fail++;
+		g_swd_last_ack = ACK;
 		return FUNC_FAIL;
+	}
 
 	R_Data =SWD_RData();
 //	SWD_Dummy(8);
@@ -753,9 +807,17 @@ unsigned int Read_Tranfer_FIFO(unsigned int cmd)
 		ACK = SWD_ACK();
 		if (ACK == 0x01)	//ACK OK
 			break;
+		// WAIT/FAULT (or no response): SWD protocol requires a turnaround
+		// cycle before the host drives the next request, otherwise the retry
+		// is shifted by 1 bit and the target loses sync (protocol error).
+		Trn_Bit();
 	}
 	if(i == 10)
+	{
+		g_swd_fail++;
+		g_swd_last_ack = ACK;
 		return FUNC_FAIL;
+	}
 
 	R_Data =SWD_RData_FIFO();
 	return R_Data;
