@@ -8,6 +8,12 @@
 
 #define SUPPORT_POWER_CONTROL 1
 
+
+//v101 modify for A2026122102 @2026/12/22
+// - update newest template structure
+// - Add Trn_Bit(); in Wait ACK.
+// - Fast halt to avoid user code running,
+
 //Vesrion 100	2022/12/28	Raphael	create new project for CMS32L051
 
 //Fist version. D/U Fifo fill null data
