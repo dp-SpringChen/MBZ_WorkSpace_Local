@@ -9,7 +9,7 @@
 #define ENG_DEBUG
 #define MAX_ERR_MSG_NUM 64
 
-extern const IC_INFO mbz_ic_info;
+extern IC_INFO mbz_ic_info;		// defined in Your_Bus.c (not const: written by DL_IC_Info)
 
 char g_msg[MAX_ERR_MSG_NUM];
 
@@ -58,23 +58,19 @@ void SpecialKeepRunFunction(unsigned char* flag)
 
 int DL_IC_Info(unsigned int Length)
 {
-	int i;
-	unsigned int temp;
-	unsigned short buf[IC_INFO_BUF_SIZE]={0};
+    int i;
+    unsigned short *buf = (unsigned short*)&mbz_ic_info;
 
+    if(Length > sizeof(IC_INFO))
+        return FUNC_FAIL;
 
-	if(Length > IC_INFO_BUF_SIZE)
-		return FUNC_FAIL;
+    for(i=0; i<Length; i++)
+    {
+        Wait_DFifo();
+        buf[i] = REG_DFIFO_DATA;
+    }
 
-	for(i=0; i<Length; i++)
-	{
-		Wait_DFifo();
-		buf[i] = REG_DFIFO_DATA;
-	}
-
-	memcpy((void*)&mbz_ic_info, buf, sizeof(IC_INFO));
-
-	return FUNC_PASS;
+    return FUNC_PASS;
 }
 
 void GPIO_Initialize(void)
@@ -91,22 +87,28 @@ void GPIO_Release(void)
 
 static int PROCESS_DECLARE(command_vec_reset)
 {
-	TraceString("\r\nVecRst");
+    //TraceString("\r\nVecRst");
 
-	WriteSram(VOFS_VER, MBZ_MAIN_VER);
-	WriteSram(VOFS_BUS_VER, MBZ_BUS_VER); // please get from your bus
-	WriteSram(VOFS_SUP_VER, MBZ_SUP_VER);
+    WriteSram(VOFS_BUS_VER, MBZ_BUS_VER);   // please get from your bus
 
-	GPIO_Release();
-	return FUNC_PASS;
+    GPIO_Release();
+    return FUNC_PASS;
 }
 
 static int PROCESS_DECLARE(command_bus_reset)
 {
-	TraceString("\r\nBusRst");
-	GPIO_Initialize();
-	//g_EnKeepRun=1;
-	return FUNC_PASS;
+    //TraceString("\r\nBusRst");
+    GPIO_Initialize();
+    //g_EnKeepRun=1;
+    return FUNC_PASS;
+}
+
+void DisplayICInfo()
+{
+    TraceHex32(mbz_ic_info.uiPageSizeInByte);
+    TraceHex32(mbz_ic_info.uiInit_parameter);
+    TraceHex32(mbz_ic_info.uiProgramParameter);
+    TraceHex32(mbz_ic_info.uiReadParameter);
 }
 
 static int PROCESS_DECLARE(command_initchip)
@@ -120,6 +122,13 @@ static int PROCESS_DECLARE(command_initchip)
 	//get ic info from Dfifo
 	if(DL_IC_Info(Length))
 		return FUNC_FAIL;
+
+	// Reset DFIFO + CRC module after the IC info download, so the first
+	// Program/Verify of a session starts from a clean CRC (same state as after
+	// a previous Program/Verify, which end with ClearDFifoBreakdown()).
+	// FifoControl() for Program/Verify (0xC422/0x4422) does NOT reset CRC,
+	// so without this the 1st loop after boot got a wrong VOFS_CHECKSUM.
+	ClearDFifoBreakdown();
 
 	//TraceString("\r\nic_info backup ok, len = ");TraceHex32(Length);
 //	ClearFifo();
@@ -144,8 +153,14 @@ static int PROCESS_DECLARE(command_readid)
 	unsigned short ReadbackId[4]={0x55,0xAA,0x33,0x44};
 	unsigned int Device_ID;
 
+	unsigned int len;
+
 	Device_ID = Read_Tranfer(0xA5);
-	memcpy(&ReadbackId[0], &Device_ID, mbz_ic_info.uiIdLength);
+	// limit copy length: Device_ID is only 4 bytes (ReadbackId 8 bytes)
+	len = mbz_ic_info.uiIdLength;
+	if (len > sizeof(Device_ID))
+		len = sizeof(Device_ID);
+	memcpy(&ReadbackId[0], &Device_ID, len);
 
 
 	WriteSram(VOFS_ID, ReadbackId[0]);
@@ -429,14 +444,22 @@ static int PROCESS_DECLARE(command_program)
 		}
 	}
 
+    crc16 = 0xFFFFFFFF;
     if(reg_Length == 0)
     {
-        WriteSram(VOFS_CHECKSUM, REG_CRC_RESULT);
+        crc16 = REG_CRC_RESULT;
+        WriteSram(VOFS_CHECKSUM, crc16);
         //Delayms(10);
         ClearDFifoBreakdown();				//remove v106
     }
 
 	TraceString("\r\nP Finish");
+	// diagnostic only: compare 1st / 2nd loop (host checks VOFS_CHECKSUM)
+	TraceString(" start = ");TraceHex32(para->uiStartAddress);
+	TraceString(" len = ");TraceHex32(Length);
+	TraceString(" end = ");TraceHex32(StartAddress);
+	TraceString(" crc = ");TraceHex32(crc16);
+	TraceString(" swdfail = ");TraceHex32(g_swd_fail);
 
 	return FUNC_PASS;
 }
