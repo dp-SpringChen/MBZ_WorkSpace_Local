@@ -6,6 +6,21 @@
 #include "version.h"
 #include "SWD.h"
 
+/*
+ * SWD_TRACE
+ *   0 : production. All TraceString()/TraceHex32() in this file are compiled
+ *       out, including their arguments (diagnostic SWD reads such as
+ *       Read_Reg(DFSR), Read_Tranfer(0x8D)), and the diagnostic-only SWD
+ *       accesses (HALT_DIAG, CheckResetEvent, DFSR) are removed -> faster.
+ *   1 : debug. UART trace + diagnostics as before.
+ */
+#define SWD_TRACE	0
+
+#if (SWD_TRACE == 0)
+#define TraceString(s)	do { } while (0)
+#define TraceHex32(v)	do { } while (0)
+#endif
+
 #define ENG_DEBUG
 #define MAX_ERR_MSG_NUM 64
 
@@ -173,6 +188,7 @@ static int PROCESS_DECLARE(command_readid)
 /* diagnostic only: was the chip reset / is CPU still halted since initchip?
  * DHCSR bit25 S_RESET_ST = 1 : a reset happened (WDT/LVD/...) since last read
  * DHCSR bit17 S_HALT     = 0 : CPU is running (customer code may write flash) */
+#if SWD_TRACE
 static void CheckResetEvent(char *tag)
 {
 	unsigned int v = Read_Reg(DHCSR);
@@ -180,6 +196,7 @@ static void CheckResetEvent(char *tag)
 	if (v & DHCSR_S_RESET_ST)	TraceString(" RESET!");
 	if (!(v & DHCSR_S_HALT))	TraceString(" RUNNING!");
 }
+#endif
 
 static int PROCESS_DECLARE(command_read)
 {
@@ -206,7 +223,9 @@ static int PROCESS_DECLARE(command_read)
 	{
 		Wait_DFifo();
 		Delayms(10);
+#if SWD_TRACE
 		CheckResetEvent("\r\nV DHCSR = ");	// diagnostic only
+#endif
 	}
 
 //	if(	para->uiParameter)
@@ -431,7 +450,9 @@ static int PROCESS_DECLARE(command_program)
 				TraceString(" swdfail = ");TraceHex32(g_swd_fail);
 				TraceString(" ack = ");TraceHex32(g_swd_last_ack);
 				TraceString("\r\n  STAT = ");TraceHex32(Read_Tranfer(0x8D));
+#if SWD_TRACE
 				Write_Tranfer(0x81, 0x0000001F);	// DAPABORT + clear sticky
+#endif
 				TraceString(" FLSTS = ");TraceHex32(Read_Reg(FLSTS));
 				TraceString(" FLPROT = ");TraceHex32(Read_Reg(FLPROT));
 				TraceString(" DHCSR = ");TraceHex32(Read_Reg(DHCSR));
@@ -661,7 +682,7 @@ static unsigned int WaitHalted(unsigned int timeout)
  */
 #define HALT_MODE_FAST		1
 #define FAST_HALT_TRY		100
-#define HALT_DIAG			1	// 1: trace MEM/DP-STAT for NG device analysis
+#define HALT_DIAG			SWD_TRACE	// 1: trace MEM/DP-STAT for NG device analysis
 
 /*
  * DP-STAT (CTRL/STAT) bits for diagnosis
@@ -685,7 +706,9 @@ static unsigned int SwdReconnect(void)
 
 unsigned int SWD_HaltCPU(void)
 {
+#if SWD_TRACE
 	unsigned int dfsr;
+#endif
 #if HALT_MODE_FAST
 	unsigned int k, v1 = 0, conn = 0;
 #endif
@@ -756,8 +779,10 @@ unsigned int SWD_HaltCPU(void)
 	// diagnostic only (CPU already halted): why did it halt?
 	// DFSR bit3 VCATCH = halted at reset vector -> no customer code executed
 	// DFSR bit0 HALTED only = halted by C_HALT after running for a while
+#if SWD_TRACE
 	dfsr = Read_Reg(DFSR);
 	TraceString("\r\nDFSR = ");TraceHex32(dfsr);
+#endif
 
 	// 5 : KEEP DEMCR.VC_CORERESET armed for the whole session:
 	//     any later reset (WDT / LVD / power dip during program) will halt
