@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CMS32 SWD 燒錄：CPU Halt 問題整理與正常流程</title><style>
+body{font-family:"Microsoft JhengHei","Noto Sans TC",system-ui,sans-serif;max-width:1000px;margin:2rem auto;padding:0 1.25rem;line-height:1.7;color:#1f2328;background:#fff}
+h1{font-size:1.8rem;border-bottom:2px solid #d0d7de;padding-bottom:.4rem}
+h2{font-size:1.35rem;margin-top:2.2rem;border-bottom:1px solid #d0d7de;padding-bottom:.3rem}
+code{font-family:Consolas,"Cascadia Mono",monospace;background:#f3f4f6;padding:.1em .35em;border-radius:4px;font-size:.92em}
+pre{font-family:Consolas,"Cascadia Mono","MingLiU",monospace;background:#f6f8fa;border:1px solid #d0d7de;border-radius:6px;padding:1rem;overflow-x:auto;line-height:1.35;font-size:.85rem}
+table{border-collapse:collapse;width:100%;margin:1rem 0;font-size:.93rem}
+th,td{border:1px solid #d0d7de;padding:.45rem .6rem;text-align:left;vertical-align:top}
+th{background:#f6f8fa}
+tr:nth-child(even) td{background:#fbfcfd}
+</style></head>
+<body>
+<h1>CMS32 SWD 燒錄：CPU Halt 問題整理與正常流程</h1>
+<p>2026-12-22</p>
+<h2>摘要</h2>
+<p>CMS32（Cortex-M0+）SWD 燒錄器現在每次上電都能在 customer code 執行第一條指令前停住 CPU，loop test 全部通過。正式版為 <code>Project_SWD_CMS32</code> 的 commit <code>9325a72</code>（分支 <code>swd-cms32-fast-halt</code>）。</p>
+<p><strong>問題：</strong> 燒錄並 Verify 通過後，重新讀取時 0xFE00 附近出現資料。原因是 customer firmware（<code>fw_v0.1.3.hex</code>）開機時會檢查 0xFE00：沒有有效記錄（簽章 <code>"TMLB"</code> = 0x424C4D54）就自行 erase 並寫入一筆預設記錄。燒錄器只要讓 CPU 跑到 main，flash 就會被改寫，之後比對必定錯誤，只能重新 Erase 才能恢復。</p>
+<p><strong>結論：</strong> 主因是 SWD 傳輸在收到 WAIT 後重試時少了 turnaround 時脈，連線因此失去同步，halt 時好時壞。修正這點並把 halt 改為「放開 nRST 後立即重新連線 + halt」後，CPU 都停在 reset 向量（<code>DFSR = 0x09</code>）。另外修正了 stack 溢出與 CRC 未重設兩個 MicroBlaze 端的問題。</p>
+<h2>找到的錯誤</h2>
+<p>共 8 項，依影響程度排序。第 1、2 項是 SWD 連線不穩的根本原因，第 6、7 項是 MicroBlaze 端的問題，與 SWD 無關，但會造成 ReadID 卡住與第一次 loop 失敗。</p>
+<table><thead><tr><th>#</th><th>錯誤</th><th>現象</th><th>修正</th></tr></thead><tbody><tr><td>1</td><td><code>Write_Tranfer()</code> / <code>Read_Tranfer()</code> 在 ACK 不是 OK 時直接重送請求，少了 turnaround 時脈</td><td>重試的請求都早了 1 bit，晶片解析失敗、SWD 失去同步。看起來像「AP 卡死」，ReadID 突然失敗，同一份 code 時好時壞</td><td>ACK 不是 OK 時，先送 <code>Trn_Bit()</code> 再重試</td></tr><tr><td>2</td><td>DP ABORT 寫 <code>0x1E</code>，沒有設 DAPABORT（bit0）</td><td>卡住的 AP 存取無法取消，之後一直回 WAIT</td><td>ABORT 改為 <code>0x1F</code></td></tr><tr><td>3</td><td><code>InitSequence()</code> 判斷寫反：<code>if (ResetSwdStatus()) return FUNC_PASS;</code>（<code>FUNC_PASS</code> = 0）</td><td>halt 失敗反而回報成功，且 nRST 一直拉低，掩蓋了 halt 失敗</td><td>改為 <code>== FUNC_PASS</code></td></tr><tr><td>4</td><td>放開 nRST 後等 5ms 才下 halt</td><td>customer code 有時間跑到 main，自行寫入 0xFE00</td><td>放開 nRST 後立刻進入「重新連線 + halt」迴圈（fast halt）</td></tr><tr><td>5</td><td>halt 後清掉 <code>DEMCR.VC_CORERESET</code></td><td>之後任何 reset（watchdog、低電壓）customer code 都會直接執行</td><td>整個 session 都保持啟用</td></tr><tr><td>6</td><td><code>DL_IC_Info()</code> 在 stack 上宣告 2KB 陣列，stack 只有 1KB（<code>_STACK_SIZE = 0x400</code>）</td><td>蓋掉 <code>mbz_ic_info</code>、<code>sram</code> 等全域變數，<code>uiIdLength</code> 變成亂數，ReadID 卡在 <code>memcpy</code></td><td>換成新版範本，資料直接寫進 <code>mbz_ic_info</code>；ReadID 的 <code>memcpy</code> 長度限制在 4 byte</td></tr><tr><td>7</td><td>Program 開始前沒有重設 CRC 模組：<code>FifoControl()</code> 寫 <code>0xC422 → 0x4422</code>，只重設比對模組</td><td>開機後第一次 loop 的 checksum 錯誤（實測 <code>0x3A5C</code>，正確應為 <code>0x64FC</code>）</td><td>initchip 讀完 IC info 後呼叫 <code>ClearDFifoBreakdown()</code></td></tr><tr><td>8</td><td><code>DHCSR</code> 寫 <code>0xA05F0023</code>，多設了 <code>C_SNAPSTALL</code></td><td>Cortex-M0+ 沒有這個位元（影響不大）</td><td>改為 <code>0xA05F0003</code></td></tr></tbody></table>
+<p>第 6 項的新版範本仍有一個單位問題：<code>if (Length &gt; sizeof(IC_INFO))</code> 中 <code>Length</code> 以 word 計，<code>sizeof</code> 以 byte 計。host 送的 IC info 超過 28 個 word 時會蓋到後面的 <code>sram</code>。建議改為 <code>sizeof(IC_INFO) / sizeof(unsigned short)</code>。</p>
+<h2>之後要避免的做法</h2>
+<p>以下做法在除錯過程中試過，都讓情況變糟：</p>
+<ul><li><strong>放開 nRST 後立刻存取 AP，卻沒有重新做 line reset。</strong> 晶片開機期間 SWD 不穩，連線會失去同步，連 ReadID 都失敗。現在的 fast halt 每次重試都先做 line reset 並讀 IDCODE。</li><li><strong>nRST 拉低期間對 AP 讀寫失敗後沒有處理。</strong> 錯誤旗標和卡住的存取會留下來，影響之後所有存取。每次重新連線都要寫 ABORT <code>0x1F</code>。</li><li><strong>把 DP 的 IDCODE 讀得到當成連線正常。</strong> IDCODE 只經過 DP，AP（記憶體）可能早已卡住。判斷 halt 是否成功要讀 <code>DHCSR</code> 的 S_HALT（bit17），並排除回傳值 <code>0x00000001</code>（<code>Read_Tranfer()</code> 失敗時的回傳值）。</li><li><strong>一次同時改好幾個地方。</strong> 出問題時無法判斷是哪一項造成的。應該一次改一項、上機驗證後再改下一項，並用 git checkpoint 保留每一個可運作的版本。</li><li><strong>只看 host 的錯誤訊息。</strong> host 只會顯示 Operation timeout 或 Invalid chip ID。MicroBlaze 的 UART Trace（<code>SWD_TRACE = 1</code>）和邏輯分析儀波形才找得到真正原因。</li></ul>
+<h2>SWD 正常流程：上電到 CPU halt</h2>
+<p>從上電到 CPU halt，nRST 全程拉低，直到 halt 設定完成才放開；放開後立刻重新連線並 halt。實測 fast halt 一到兩次就停住（<code>k</code> = 0～1）。</p>
+<pre> ┌──────────────────────────────────────────────────────┐
+ │ A. 上電                                              │
+ │    nRST 先拉低，再 VddOn，等 50ms 讓電源穩定         │
+ └──────────────────────────┬───────────────────────────┘
+                            ▼
+ ┌──────────────────────────────────────────────────────┐
+ │ B. Line reset，切換到 SWD                            │
+ │    JTAGToSWD()：≥50 個 1 → 0xE79E → ≥50 個 1 → idle  │
+ └──────────────────────────┬───────────────────────────┘
+                            ▼
+ ┌──────────────────────────────────────────────────────┐
+ │ C. 建立 debug 連線（nRST 仍拉低）                    │
+ │    IDCODE = 0x0BC11477 → ABORT 0x1F → CTRL 0x50000000│
+ │    等 STAT = 0xF0000000 → SELECT = 0 → CSW 0x23000012│
+ └──────────────────────────┬───────────────────────────┘
+                            ▼
+ ┌──────────────────────────────────────────────────────┐
+ │ D1. 設定 halt（nRST 仍拉低）                         │
+ │    DHCSR = 0xA05F0003，DEMCR = 0x00000001            │
+ └──────────────────────────┬───────────────────────────┘
+                            ▼
+ ┌──────────────────────────────────────────────────────┐
+ │ D2. 放開 nRST，不等待                                │
+ │    立刻進入 fast halt，customer code 沒有機會執行    │
+ └──────────────────────────┬───────────────────────────┘
+                            ▼
+ ┌──────────────────────────────────────────────────────┐   100 次都失敗   ┌─────────────────────────────┐
+ │ D3. Fast halt 迴圈（最多 100 次）                    │ ───────────────► │ 備援                        │
+ │    line reset → IDCODE → ABORT/CTRL/SELECT/CSW       │                  │ 等 5ms → 寫 DHCSR / DEMCR   │
+ │    寫 DHCSR、DEMCR → 讀 DHCSR，直到 S_HALT = 1       │                  │ 仍未停住：AIRCR = 0x05FA0004│
+ └──────────────────────────┬───────────────────────────┘                  │ （SYSRESETREQ）→ 再 halt    │
+                            ▼                                              └──────────────┬──────────────┘
+ ┌──────────────────────────────────────────────────────┐                                 │
+ │ E. CPU 停在 reset 向量                               │ ◄───────────────────────────────┘
+ │    DHCSR = 0x03030003，DFSR = 0x09                   │
+ │    整個 session 保持 VC_CORERESET                    │
+ └──────────────────────────────────────────────────────┘</pre>
+<p>備援只在 fast halt 100 次都失敗時才會執行；正常情況下不會走到。</p>
+<p><strong>關鍵點：</strong></p>
+<ol><li><strong>nRST 要在 VddOn 之前拉低。</strong> 晶片一上電就處於 reset，customer code 沒有機會執行。</li><li><strong>line reset 後第一個動作必須是讀 IDCODE。</strong> 沒讀 IDCODE，DP 不會接受其他存取。</li><li><strong>放開 nRST 後每次重試都要重新連線。</strong> 晶片開機期間 SWD 可能失去同步，只有 line reset + IDCODE 能恢復；ABORT <code>0x1F</code> 同時取消 reset 期間卡住的 AP 存取。</li><li><strong>用 <code>DHCSR</code> 和 <code>DFSR</code> 判斷結果。</strong> <code>DHCSR</code> 的 S_HALT（bit17）= 1 表示停住；<code>DFSR</code> = <code>0x09</code>（VCATCH + HALTED）表示停在 reset 向量，customer code 一條指令都沒執行。</li><li><strong><code>VC_CORERESET</code> 整個 session 保持啟用。</strong> 燒錄中途若被 watchdog 或低電壓 reset，CPU 仍會停在 reset 向量。</li></ol>
+<h2>SWD 傳輸規則</h2>
+<p>每一筆傳輸都是「請求 → turnaround → ACK」，之後依 ACK 分三種情況。重試前一定要先送 turnaround，否則請求會錯位 1 bit。</p>
+<pre>請求(8 bit) → turnaround → ACK(3 bit) ─┬─ OK + 寫入：turnaround → 資料 32 bit + parity
+                                       ├─ OK + 讀取：資料 32 bit + parity → turnaround
+                                       └─ WAIT / FAULT：turnaround → 重送請求</pre>
+<table><thead><tr><th>狀況</th><th>處理</th></tr></thead><tbody><tr><td>ACK = WAIT（2）</td><td>送 turnaround 後重送同一個請求；一直 WAIT 就寫 ABORT <code>0x1F</code>（DAPABORT）取消卡住的存取</td></tr><tr><td>ACK = FAULT（4）</td><td>寫 ABORT 清除錯誤旗標後，才能繼續存取 AP</td></tr><tr><td>沒有 ACK 或 ACK 是亂碼</td><td>連線已失去同步：line reset → 讀 IDCODE → 重新設定 ABORT / CTRL / SELECT / CSW</td></tr></tbody></table>
+<p><strong>請求位元組（程式中使用的值）：</strong></p>
+<table><thead><tr><th>請求</th><th>動作</th><th>暫存器</th></tr></thead><tbody><tr><td><code>0xA5</code></td><td>讀 DP</td><td>IDCODE</td></tr><tr><td><code>0x81</code></td><td>寫 DP</td><td>ABORT</td></tr><tr><td><code>0xA9</code> / <code>0x8D</code></td><td>寫 / 讀 DP</td><td>CTRL/STAT</td></tr><tr><td><code>0xB1</code></td><td>寫 DP</td><td>SELECT</td></tr><tr><td><code>0xBD</code></td><td>讀 DP</td><td>RDBUFF</td></tr><tr><td><code>0xA3</code></td><td>寫 AP</td><td>CSW</td></tr><tr><td><code>0x8B</code></td><td>寫 AP</td><td>TAR（位址）</td></tr><tr><td><code>0xBB</code> / <code>0x9F</code></td><td>寫 / 讀 AP</td><td>DRW（資料）</td></tr></tbody></table>
+<p><strong>記憶體讀寫：</strong></p>
+<ul><li>寫：TAR（<code>0x8B</code>）← 位址，DRW（<code>0xBB</code>）← 資料。</li><li>讀：TAR ← 位址，讀 DRW（<code>0x9F</code>），再讀 RDBUFF（<code>0xBD</code>）取得結果。AP 讀取是 posted，第一次讀 DRW 拿到的是前一筆的值。</li></ul>
+<h2>版本記錄與除錯開關</h2>
+<p>正式版是 <code>9325a72</code>。每個 commit 都是上機驗證過的 checkpoint，要退回某一版時執行 <code>git checkout &lt;commit&gt; -- RD/Project_SWD_CMS32/src</code>。</p>
+<table><thead><tr><th>commit</th><th>內容</th><th>驗證結果</th></tr></thead><tbody><tr><td><code>9325a72</code></td><td>正式版：關閉 Trace（<code>SWD_TRACE = 0</code>）</td><td>loop test 通過</td></tr><tr><td><code>34c9ce4</code></td><td>新版 <code>DL_IC_Info()</code> 範本，initchip 後重設 CRC</td><td>loop test 通過</td></tr><tr><td><code>ec6f192</code></td><td>WAIT 後補 turnaround，DAPABORT，診斷輸出</td><td>單次全流程通過，loop 第一次 Program 失敗</td></tr><tr><td><code>7abbd97</code></td><td>fast halt，攔住 customer code</td><td>攔得住，但部分 device E/P/R 卡住</td></tr></tbody></table>
+<p><strong>除錯開關</strong>（<code>src/ic_function.c</code> 開頭）：</p>
+<ul><li><code>SWD_TRACE = 0</code>：量產用。所有 <code>TraceString()</code> / <code>TraceHex32()</code> 和只為診斷而做的 SWD 讀取（<code>DFSR</code>、reset 期間的 <code>MEM[0]</code>、Verify 前的 <code>DHCSR</code>）都不編進程式，燒錄較快。</li><li><code>SWD_TRACE = 1</code>：除錯用。UART 印出 <code>DP-STAT</code>、<code>FastHalt k / DHCSR / conn</code>、<code>DFSR</code>、<code>P Finish ... crc</code> 等。正常時應看到 <code>DHCSR = 0x03030003</code>、<code>DFSR = 0x00000009</code>。</li><li><code>HALT_MODE_FAST = 1</code>（預設）：使用 fast halt；設為 0 會回到「放開 nRST 後等 5ms 再 halt」的舊流程，只用於比對測試。</li></ul>
+</body></html>
